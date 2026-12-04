@@ -28,7 +28,32 @@ env:
   RECLAIM_TEE_REPO: reclaimprotocol/reclaim-tee
 
 jobs:
+  # Only build commits that are on reclaim-tee's default branch, so the build
+  # and load test never run code from an arbitrary (unreviewed) revision.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - name: Check reclaim_tee_ref
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.reclaim_tee_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "reclaim_tee_ref must be a full 40-character lowercase commit SHA"; exit 1; }
+          branch=$(gh api "repos/$RECLAIM_TEE_REPO" --jq .default_branch)
+          status=$(gh api "repos/$RECLAIM_TEE_REPO/compare/$REF...$branch" --jq .status)
+          case "$status" in
+            identical|ahead) ;;
+            *) echo "$REF is not on $RECLAIM_TEE_REPO@$branch (compare status: $status)"; exit 1 ;;
+          esac
+          echo "sha=$REF" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
     strategy:
       fail-fast: false
       matrix:
@@ -48,13 +73,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: zk-fetch
+          persist-credentials: false
 
       - name: Check out reclaim-tee
         uses: actions/checkout@v4
         with:
           repository: ${{ env.RECLAIM_TEE_REPO }}
-          ref: ${{ inputs.reclaim_tee_ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: reclaim-tee
+          persist-credentials: false
 
       - name: Read Go version
         id: go
@@ -73,10 +100,15 @@ jobs:
       - name: Build (Linux, manylinux2014)
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
+          GOARCH: ${{ matrix.goarch }}
+          IMAGE: ${{ matrix.image }}
         run: |
+          [[ "$GO_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "unexpected Go version: $GO_VERSION"; exit 1; }
           docker run --rm -v "$PWD/reclaim-tee:/src" -w /src \
-            -e GO_VERSION=${{ steps.go.outputs.version }} -e GOARCH=${{ matrix.goarch }} -e OUT="$OUT" \
-            ${{ matrix.image }} bash -euo pipefail -c '
+            -e GO_VERSION -e GOARCH -e OUT \
+            "$IMAGE" bash -euo pipefail -c '
               curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GOARCH}.tar.gz" | tar -C /usr/local -xz
               export PATH=/usr/local/go/bin:$PATH CGO_ENABLED=1 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
               go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "/src/$OUT" ./lib'
@@ -144,7 +176,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [resolve, build]
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     permissions:
@@ -159,7 +191,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.reclaim_tee_ref }}
+          REF: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           cd artifacts
