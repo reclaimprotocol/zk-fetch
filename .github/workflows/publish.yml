@@ -1,8 +1,8 @@
 # Publishes @reclaimprotocol/zk-fetch to npm when a GitHub Release is published.
 #
 # Uses npm trusted publishing (OIDC): no npm token is stored in the repo. npm
-# trusts this file by name (publish.yml), so keep the filename. Provenance is
-# attached automatically.
+# trusts this file by name (publish.yml) and the GitHub environment "npm", so
+# keep both. Provenance is attached automatically.
 #
 # Release flow: bump "version" in package.json in a PR, merge it, then publish a
 # GitHub Release tagged v<version> (for example v2.2.0). A release marked as a
@@ -20,6 +20,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Must match the environment set on npm's trusted publisher config.
+    environment: npm
     permissions:
       contents: read
       id-token: write
