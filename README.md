@@ -23,7 +23,7 @@ npm install @reclaimprotocol/zk-fetch
 
 ## Requirements
 
-- **Node.js 22 or higher.** Server-side only — zkFetch runs in Node.js, not in the browser.
+- **Node.js 22.19 or higher.** Server-side only — zkFetch runs in Node.js, not in the browser.
 - **A Reclaim Builder organization token** (`rorg_...`) from [Reclaim Builder](https://build.reclaimprotocol.org). Treat it like a password: keep it on your server, never in frontend code.
 - **For TEE mode only**, one of these platforms:
 

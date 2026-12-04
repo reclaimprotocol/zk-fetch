@@ -31,6 +31,9 @@
   },
   "author": "madhavanmalolan",
   "license": "SEE LICENSE IN https://github.com/reclaimprotocol/zk-fetch/blob/master/LICENSE.md",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
     "@reclaimprotocol/attestor-core": "5.2.0",
     "@swc/core": "1.15.33",
