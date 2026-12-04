@@ -1,6 +1,11 @@
-# Builds the libreclaim TEE library for every supported platform from a pinned
-# reclaim-tee commit, verifies each binary, and publishes them as assets of a
-# GitHub Release (tag: tee-libs-<short commit>) together with SHA256SUMS.
+# Builds the libreclaim TEE library for every supported platform from the
+# reclaim-tee commit pinned in RECLAIM_TEE_REF below, verifies each binary, and
+# publishes them as assets of a GitHub Release (tag: tee-libs-<short commit>)
+# together with SHA256SUMS.
+#
+# To build a new reclaim-tee commit, change RECLAIM_TEE_REF in a pull request,
+# merge it, then run this workflow from master. The commit is pinned here rather
+# than taken as a dispatch input so only reviewed code is checked out and run.
 #
 # zk-fetch downloads these at install time (scripts/postinstall.js) and checks
 # them against the sha256 values pinned in src/tee-manifest.ts. After a run,
@@ -13,9 +18,6 @@ name: tee-libs
 on:
   workflow_dispatch:
     inputs:
-      reclaim_tee_ref:
-        description: "reclaim-tee commit SHA to build (full 40-char SHA)"
-        required: true
       publish:
         description: "Publish a GitHub Release (false = build and verify only)"
         type: boolean
@@ -26,6 +28,7 @@ permissions:
 
 env:
   RECLAIM_TEE_REPO: reclaimprotocol/reclaim-tee
+  RECLAIM_TEE_REF: e313ebff7afb1f851ac7faca699c461f0398d952
 
 jobs:
   build:
@@ -48,13 +51,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: zk-fetch
+          persist-credentials: false
 
       - name: Check out reclaim-tee
         uses: actions/checkout@v4
         with:
           repository: ${{ env.RECLAIM_TEE_REPO }}
-          ref: ${{ inputs.reclaim_tee_ref }}
+          ref: ${{ env.RECLAIM_TEE_REF }}
           path: reclaim-tee
+          persist-credentials: false
 
       - name: Read Go version
         id: go
@@ -73,10 +78,15 @@ jobs:
       - name: Build (Linux, manylinux2014)
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
+          GOARCH: ${{ matrix.goarch }}
+          IMAGE: ${{ matrix.image }}
         run: |
+          [[ "$GO_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "unexpected Go version: $GO_VERSION"; exit 1; }
           docker run --rm -v "$PWD/reclaim-tee:/src" -w /src \
-            -e GO_VERSION=${{ steps.go.outputs.version }} -e GOARCH=${{ matrix.goarch }} -e OUT="$OUT" \
-            ${{ matrix.image }} bash -euo pipefail -c '
+            -e GO_VERSION -e GOARCH -e OUT \
+            "$IMAGE" bash -euo pipefail -c '
               curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GOARCH}.tar.gz" | tar -C /usr/local -xz
               export PATH=/usr/local/go/bin:$PATH CGO_ENABLED=1 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
               go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o "/src/$OUT" ./lib'
@@ -159,13 +169,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.reclaim_tee_ref }}
         run: |
           set -euo pipefail
           cd artifacts
           sha256sum libreclaim-* | tee SHA256SUMS
-          tag="tee-libs-${REF:0:7}"
+          tag="tee-libs-${RECLAIM_TEE_REF:0:7}"
           printf 'libreclaim built from %s@%s by run %s.\n\nUpdate zk-fetch with: node tools/sync-tee-manifest.js %s\n' \
-            "$RECLAIM_TEE_REPO" "$REF" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$tag" > notes.md
+            "$RECLAIM_TEE_REPO" "$RECLAIM_TEE_REF" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$tag" > notes.md
           gh release create "$tag" libreclaim-* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --title "$tag" --notes-file notes.md --target "$GITHUB_SHA"
